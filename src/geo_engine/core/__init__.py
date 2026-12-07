@@ -1,0 +1,1 @@
+"""Core geospatial algorithms: sanitization, topology resolution, and entity resolution."""
