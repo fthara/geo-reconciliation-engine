@@ -12,13 +12,3 @@ Deterministic, 100% offline data engineering pipeline for resolving topological 
 uv sync
 make test
 ```
-
-## 3. Código Base (`src/geo_engine/`)
-
-### `src/geo_engine/__init__.py`
-
-```python
-"""Geospatial Reconciliation and Deduplication Engine."""
-
-__version__ = "0.1.0"
-```
