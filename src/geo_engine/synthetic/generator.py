@@ -2,7 +2,8 @@ import geopandas as gpd
 import h3
 import numpy as np
 from pyproj import Transformer
-from shapely.geometry import box
+from shapely.affinity import rotate, translate
+from shapely.geometry import Polygon, box
 
 from geo_engine.config import EngineConfig
 
@@ -42,3 +43,89 @@ class DeterministicFarmSimulator:
             for pid, geom in parcels
         ]
         return gpd.GeoDataFrame(records, crs=self.cfg.crs_metric)
+
+    def simulate_noisy_telemetry(
+        self, gt_gdf: gpd.GeoDataFrame, season: str = "2025/2026"
+    ) -> gpd.GeoDataFrame:
+        """
+        Applies realistic agricultural field mutations across seasons:
+        1. Parcel split into two sub-parcels with intentional overlap
+        2. GPS drift (translation and minor rotation)
+        3. Self-intersecting polygon (bowtie topology corruption)
+        4. Deterministic boundary noise + micro-sliver artifact
+        """
+        mutated_records = []
+
+        for idx, row in gt_gdf.iterrows():
+            geom = row.geometry
+            pid = row["source_parcel_id"]
+
+            if idx == 0:
+                minx, miny, maxx, maxy = geom.bounds
+                mid_x = (minx + maxx) / 2
+                p1 = box(minx, miny, mid_x + 4.0, maxy)
+                p2 = box(mid_x - 4.0, miny, maxx, maxy)
+                for sub_i, sub_g in enumerate([p1, p2], start=1):
+                    mutated_records.append({
+                        "farm_id": row["farm_id"],
+                        "source_parcel_id": f"{pid}_SUB{sub_i}",
+                        "season": season,
+                        "source_system": "HARVESTER_TELEMETRY",
+                        "h3_index": self.compute_h3_index(sub_g),
+                        "geometry": sub_g,
+                    })
+
+            elif idx == 1:
+                drifted = translate(geom, xoff=3.5, yoff=-2.0)
+                drifted = rotate(drifted, angle=0.4, origin="centroid")
+                mutated_records.append({
+                    "farm_id": row["farm_id"],
+                    "source_parcel_id": f"{pid}_GPS",
+                    "season": season,
+                    "source_system": "HARVESTER_TELEMETRY",
+                    "h3_index": self.compute_h3_index(drifted),
+                    "geometry": drifted,
+                })
+
+            elif idx == 2:
+                minx, miny, maxx, maxy = geom.bounds
+                bowtie = Polygon([
+                    (minx, miny),
+                    (maxx, maxy),
+                    (minx, maxy),
+                    (maxx, miny),
+                    (minx, miny),
+                ])
+                mutated_records.append({
+                    "farm_id": row["farm_id"],
+                    "source_parcel_id": f"{pid}_CORRUPT",
+                    "season": season,
+                    "source_system": "SATELLITE_NDVI",
+                    "h3_index": self.compute_h3_index(geom),
+                    "geometry": bowtie,
+                })
+
+            else:
+                dx, dy = self.rng.uniform(-2.0, 2.0, size=2)
+                shifted = translate(geom, xoff=float(dx), yoff=float(dy))
+                mutated_records.append({
+                    "farm_id": row["farm_id"],
+                    "source_parcel_id": f"{pid}_SAT",
+                    "season": season,
+                    "source_system": "SATELLITE_NDVI",
+                    "h3_index": self.compute_h3_index(shifted),
+                    "geometry": shifted,
+                })
+                # Inject a sub-threshold sliver artifact (20 m^2 < 50 m^2 limit)
+                minx, miny, _, _ = shifted.bounds
+                sliver = box(minx, miny, minx + 4.0, miny + 5.0)
+                mutated_records.append({
+                    "farm_id": row["farm_id"],
+                    "source_parcel_id": f"{pid}_SLIVER",
+                    "season": season,
+                    "source_system": "SATELLITE_NDVI",
+                    "h3_index": self.compute_h3_index(sliver),
+                    "geometry": sliver,
+                })
+
+        return gpd.GeoDataFrame(mutated_records, crs=self.cfg.crs_metric)
