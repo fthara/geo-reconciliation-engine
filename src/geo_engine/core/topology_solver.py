@@ -12,7 +12,7 @@ def resolve_overlaps(gdf: gpd.GeoDataFrame, cfg: EngineConfig) -> gpd.GeoDataFra
     1. Computes the exact total domain envelope (unary union of input geometries).
     2. Extracts exclusive non-overlapping cores for each polygon.
     3. Redistributes contested overlap zones via Voronoi tessellation seeded from
-       exclusive cores, guaranteeing sum(area_out) == area(unary_union(in)) within epsilon.
+       inward-buffered exclusive cores, guaranteeing sum(area_out) == area(unary_union(in)).
     """
     if gdf.empty:
         return gdf.copy()
@@ -32,7 +32,15 @@ def resolve_overlaps(gdf: gpd.GeoDataFrame, cfg: EngineConfig) -> gpd.GeoDataFra
     seed_points = []
     owner_indices = []
     for idx, ex_g in enumerate(exclusive_geoms):
-        pts = shapely.segmentize(ex_g.boundary, max_segment_length=15.0)
+        # Shrink inward by 1.0m to prevent collinear/coincident seeds on shared boundaries
+        shrunk = ex_g.buffer(-1.0)
+        target_geom = shrunk if not shrunk.is_empty else ex_g
+
+        rep_pt = target_geom.representative_point()
+        seed_points.append((rep_pt.x, rep_pt.y))
+        owner_indices.append(idx)
+
+        pts = shapely.segmentize(target_geom.boundary, max_segment_length=15.0)
         coords = shapely.get_coordinates(pts)
         for x, y in coords:
             seed_points.append((x, y))

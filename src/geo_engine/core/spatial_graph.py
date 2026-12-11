@@ -114,13 +114,24 @@ def reconcile_lineage_scd2(
     if active_prev.empty:
         return new_gold_gdf
 
-    # Close expired SCD Type 2 records that were superseded
+    # Expire unmatched prior parcels whose footprint was superseded by a NEW polygon (>30% overlap)
+    for idx_p, row_p in active_prev.iterrows():
+        p_sk = row_p["parcel_sk"]
+        if p_sk in superseded_sks:
+            continue
+        p_node = f"P_{idx_p}"
+        if len(list(graph.neighbors(p_node))) == 0:
+            for _, row_new in new_gold_gdf[new_gold_gdf["lineage_event"] == "NEW"].iterrows():
+                inter_area = row_p.geometry.intersection(row_new.geometry).area
+                if inter_area / row_p.geometry.area >= 0.30:
+                    superseded_sks.add(p_sk)
+                    break
+
     historical_prev = prev_gold.copy()
     mask_close = historical_prev["is_current"] & historical_prev["parcel_sk"].isin(superseded_sks)
     historical_prev.loc[mask_close, "valid_to"] = valid_from
     historical_prev.loc[mask_close, "is_current"] = False
 
-    # Keep untouched active records or append new versioned records
     unchanged_sks = {
         r["parent_parcel_sks"]
         for r in new_records
